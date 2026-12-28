@@ -12,6 +12,6 @@ The .MSI file will properly 'install' the DiskHelper.exe file into a Window's 11
 
 You should be able to see DiskHelper.exe running in task manager once installed.
 
-Removal is from add/remove programs.
+Removal is from Windows Control Panel; add/remove programs.
 
 Once removed the Widget will stop working in iCUE
