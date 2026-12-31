@@ -118,6 +118,30 @@ class DiskHelper {
     return "null";
   }
 
+  // NVMe only: total written and life left, from the drive's health log. Read at start, then hourly.
+  static Dictionary<string, string> wear = new Dictionary<string, string>();
+  static Dictionary<string, DateTime> wearDue = new Dictionary<string, DateTime>();
+
+  static string Wear(string id) {
+    string[] m; if (!info.TryGetValue(id, out m) || m[1] != "NVMe SSD") return "";
+    DateTime next;
+    if (wearDue.TryGetValue(id, out next) && DateTime.UtcNow < next) return wear[id];
+    wearDue[id] = DateTime.UtcNow.AddHours(1);
+    try {
+      using (var h = CreateFile(@"\\.\PhysicalDrive" + id, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero)) {
+        var b = new byte[560]; int n;
+        // device protocol query, NVMe, log page, health information, data offset 40, length 512
+        int[,] q = { { 0, 50 }, { 8, 3 }, { 12, 2 }, { 16, 2 }, { 24, 40 }, { 28, 512 } };
+        for (int i = 0; i < 6; i++) BitConverter.GetBytes(q[i, 1]).CopyTo(b, q[i, 0]);
+        if (!h.IsInvalid && DeviceIoControl(h, 0x2D1400, b, b.Length, b, b.Length, out n, IntPtr.Zero)) {
+          double tb = BitConverter.ToUInt64(b, 48 + 48) * 512000.0 / 1e12;
+          return wear[id] = ",\"tbw\":" + tb.ToString("0.00", CultureInfo.InvariantCulture) + ",\"life\":" + Math.Max(0, 100 - b[48 + 5]);
+        }
+      }
+    } catch (Exception) { }
+    return wear[id] = "";
+  }
+
   static string Str(string s) { return "\"" + (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\""; }
 
   // Last 301 read/write samples per drive letter (5 minutes, the longest graph).
@@ -154,7 +178,7 @@ class DiskHelper {
               string[] m; if (!phys || !info.TryGetValue(id, out m)) m = new[] { "", "" };
               items.Add("{\"id\":" + Str(id) + ",\"label\":" + Str(inst) + ",\"model\":" + Str(m[0]) + ",\"type\":" + Str(m[1]) +
                 ",\"read\":" + v[0] + ",\"write\":" + v[1] + ",\"rlat\":" + v[2] + ",\"wlat\":" + v[3] + ",\"temp\":" + (phys ? Temp(id, v[0] != "0" || v[1] != "0") : "null") +
-                (phys ? ",\"tnote\":" + Str(notes.ContainsKey(id) ? notes[id] : "") + ",\"tmax\":" + (maxes.ContainsKey(id) ? maxes[id].ToString() : "null") : Where(inst) + Volume(inst, v[1] != "0", Where(inst)) + History(inst, v[0], v[1])) + "}");
+                (phys ? ",\"tnote\":" + Str(notes.ContainsKey(id) ? notes[id] : "") + ",\"tmax\":" + (maxes.ContainsKey(id) ? maxes[id].ToString() : "null") + Wear(id) : Where(inst) + Volume(inst, v[1] != "0", Where(inst)) + History(inst, v[0], v[1])) + "}");
             } catch (Exception) { counters.Remove(cat + inst); }
           }
         json = "{\"disks\":[" + string.Join(",", items.ToArray()) + "]}";
